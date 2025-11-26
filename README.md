@@ -9,6 +9,9 @@ See the notebook for a limited tutorial.
 
 ## TODO
 
+**template**
+- what for nonperiodic structures?
+
 **cluster**
 - allow option to focus on elements?
 - some easy way to define templates
