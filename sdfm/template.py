@@ -47,8 +47,18 @@ def graph_from_atoms(atoms: ase.Atoms) -> nx.Graph:
         [graph.edges[e].update({'breakable': False, 'order': 1.5}) for e in ring.edges]
         [graph.nodes[n].update({'aromatic': True}) for n in ring.nodes]
         for e in nx.edge_boundary(graph, ring):
+            # TODO: why set defaults?
             graph.edges[e].setdefault('breakable', True)
             graph.edges[e].setdefault('order', 1)
+
+    # hydrogen-carbon bonds are always breakable
+    for e1, e2, d in graph.edges.data():
+        n1 = graph.nodes[e1]['number']
+        n2 = graph.nodes[e2]['number']
+        if (n1, n2) in [(1, 6), (6, 1)]:
+            e = (e1, e2)
+            graph.edges[e].setdefault("breakable", True)
+            graph.edges[e].setdefault("order", 1)
 
     # make sure atoms and graph nodes are labelled consistently
     if 'labels' in atoms.arrays:

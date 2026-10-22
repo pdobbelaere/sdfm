@@ -229,11 +229,19 @@ class StandaloneBuildingBlock:
         # dangling bonds point in the opposite direction
         pts = np.concatenate([bond.pos for bond in self.dangling_bonds])
         target_pts = np.concatenate([bond.pos[::-1] for bond in dangling_bonds])
-        scale_factor = compute_inertia(target_pts) / compute_inertia(pts)
-        transform, *_ = match_point_clouds(target_pts, pts * scale_factor)
 
         atoms = self.get_atoms()
-        atoms.positions = transform(atoms.positions * scale_factor)
+        if len(dangling_bonds) == 1:
+            # simply align the termination  TODO: this can put atoms on top of each other
+            vec = pts[1] - pts[0]
+            target_vec = target_pts[1] - target_pts[0]
+            atoms.rotate(vec, target_vec, center=pts[1])
+            atoms.positions += target_pts[1] - pts[1]
+        else:
+            # fit block inside dangling bond hull
+            scale_factor = compute_inertia(target_pts) / compute_inertia(pts)
+            transform, *_ = match_point_clouds(target_pts, pts * scale_factor)
+            atoms.positions = transform(atoms.positions * scale_factor)
         return atoms
 
     # def merge(self, other: 'BuildingBlock') -> list[tuple[int, int]]:

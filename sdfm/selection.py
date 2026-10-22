@@ -7,11 +7,12 @@ import numpy as np
 import networkx as nx
 
 from sdfm.template import AtomsTemplate
+from sdfm.utils import compute_distance
 
 
 class AtomSelection:
     """"""
-
+    # TODO: empty selection sometimes borks
     def __init__(self, template: AtomsTemplate, level: str = 'blocks'):
         self._template = template
         self.blocks = np.zeros(len(template.blocks), dtype=bool)
@@ -24,13 +25,21 @@ class AtomSelection:
         """Add to or remove from selection based on rules. When multiple rules are provided, use their intersection."""
         assert self.is_consistent, 'Selection is no longer consistent with template. Reinitialise..'
         assert all(isinstance(rule, SelectionRule) for rule in rules)
-
+        # TODO: subtract does not work for all rules (e.g., SelectByAdjacency)
+        #  maybe just have an invert function?
         active_mask, active_ids = self.active_mask, self.active_ids
         candidates = set(np.flatnonzero(~active_mask) if add else active_ids)
         for rule in rules:
             candidates = rule.select(candidates, self._template, self.level, active_ids)
         for idx in candidates:
             active_mask[idx] = add
+
+    def invert(self) -> None:
+        """Invert selection."""
+        if self.level == 'atoms':
+            self.atoms = ~self.atoms
+        else:
+            self.blocks = ~self.blocks
 
     def modify(self, rule: 'ModificationRule'):
         """Modify the current selection based on rule."""
@@ -47,7 +56,7 @@ class AtomSelection:
         new.blocks, new.atoms = new.blocks.copy(), new.atoms.copy()  # uncouple selection arrays
         return new
 
-    def get_atoms_mask(self) -> np.ndarray[bool]:
+    def get_atoms_mask(self) -> np.ndarray:
         """"""
         if self.level == 'atoms':
             return self.atoms.copy()
@@ -58,11 +67,11 @@ class AtomSelection:
         return arr
 
     @property
-    def active_mask(self) -> np.ndarray[bool]:
+    def active_mask(self) -> np.ndarray:
         return self.atoms if self.level == 'atoms' else self.blocks
 
     @property
-    def active_ids(self) -> np.ndarray[int]:
+    def active_ids(self) -> np.ndarray:
         return np.flatnonzero(self.active_mask)
 
     @property
@@ -106,6 +115,7 @@ class SelectionRule:
     """Baseclass for rules to select atoms or blocks"""
 
     def __init__(self, invert: bool = False):
+        # TODO: move this down to subclasses where it makes sense
         self.invert = invert
 
     def select(self, candidates: set[int], template: AtomsTemplate, level: str, active_ids: Iterable[int]) -> set[int]:
@@ -214,6 +224,30 @@ class SelectByAdjacency(SelectionRule):
         return candidates.intersection(template.labels_to_ids(list(labels)))
 
 
+class SelectClosest(SelectionRule):
+    """Select nodes closest to center of current selection"""
+    def __init__(self, amount: int, **kwargs):
+        super().__init__(**kwargs)
+        self.amount = amount
+
+    def select_blocks(self, candidates: set[int], template: AtomsTemplate, active_ids: Iterable[int]) -> Iterable[int]:
+        pos = np.array([template.blocks[idx].pos for idx in active_ids])
+        center = self._get_origin(pos, template)
+        ids = list(candidates)
+        cpos = np.array([template.blocks[i].pos for i in ids])
+        _, dists = compute_distance(center, cpos, template.cell)
+        return [ids[i] for i in dists.argsort()[:self.amount]]
+
+    @staticmethod
+    def _get_origin(pos: np.ndarray, template: AtomsTemplate) -> np.ndarray:
+        if pos.shape[0] == 1:
+           return pos
+
+        pos0 = pos[0]
+        vecs, _ = compute_distance(pos0, pos[1:], template.cell)
+        return pos0 - vecs.sum(axis=0) / pos.shape[0]
+
+
 class SelectInSphere(SelectionRule):
     """TODO: this feels not quite right"""
 
@@ -290,6 +324,37 @@ class ReduceToComponent(ModificationRule):
             block = template.blocks[self.idx]
             component = [comp for comp in components if block in comp][0]  # TODO: will fail if idx not active
         return [template.blocks.index(block) for block in component]
+
+
+class ReduceToClosest(ModificationRule):
+    """Reduce selection to the blocks closest to a chosen central block"""
+
+    def __init__(self, idx: int, n: int):
+        self.idx = idx
+        self.n = n
+
+    def modify_blocks(self, template: AtomsTemplate, active_ids: Iterable[int]) -> Iterable[int]:
+        block_pos = template.blocks[self.idx].pos
+        blocks_pos = [template.blocks[i].pos for i in active_ids]
+        dists = compute_distance(block_pos, np.array(blocks_pos), cell=template.cell)
+        order = np.argsort(dists)
+        return [active_ids[i] for i in order[:self.n]]
+
+
+class ReduceToCycle(ModificationRule):
+    """Keep blocks that form a graph cycle"""
+
+    def __init__(self):
+        pass
+
+    def modify_blocks(self, template: AtomsTemplate, active_ids: Iterable[int]) -> Iterable[int]:
+        pass
+        active_blocks = [template.blocks[i] for i in active_ids]
+        block_to_ids = {block: active_ids[i] for i, block in enumerate(active_blocks)}
+        graph_cg = template.graph_cg.subgraph(active_blocks)
+        blocks_in_cycles = set().union(*nx.cycle_basis(graph_cg))
+        return [block_to_ids[b] for b in blocks_in_cycles]
+
 
 #
 # def select_within_volume(template: AtomsTemplate, selection: AtomSelection,

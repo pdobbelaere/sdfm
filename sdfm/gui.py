@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as colors
 from ase.data import atomic_names as names
 from ase.data import chemical_symbols as symbols
-from ase.gui.gui import GUI
+from ase.gui.gui import GUI, Status
 
 from sdfm.template import AtomsTemplate
 from sdfm.modify import ExtendedAtomsTemplate, DanglingBond
@@ -30,24 +30,30 @@ def modify_gui(gui: GUI, keep_menu: bool = False, keep_status: bool = False, for
         root.attributes('-topmost', 'true')
 
 
-def status_blocks(self: GUI, atoms: ase.Atoms):
-    """"""
-    ids = np.flatnonzero(self.images.selected)
-    if not ids.size == 1:
-        self.window.update_status_line('')
-        return
+class BlockStatus(Status):
+    """Tag atoms with their corresponding building block"""
+    def status(self, atoms: ase.Atoms):
+        gui = self.gui
 
-    idx = ids[0]
-    number, pos = atoms.numbers[idx], atoms.positions[idx]
-    name, symbol = names[number], symbols[number]
-    text = f'#{idx} {name} ({symbol}): ' + '{:.3f} Å, {:.3f} Å, {:.3f} Å'.format(*pos)
-    if 'block_ids' in atoms.arrays:
-        text += ' - block={}'.format(atoms.arrays['block_ids'][idx])
+        ids = np.flatnonzero(gui.images.selected)
+        if not ids.size == 1:
+            gui.window.update_status_line("")
+            return
 
-    self.window.update_status_line(text)
+        idx = ids[0]
+        number, pos = atoms.numbers[idx], atoms.positions[idx]
+        name, symbol = names[number], symbols[number]
+        text = f"#{idx} {name} ({symbol}): " + "{:.3f} Å, {:.3f} Å, {:.3f} Å".format(
+            *pos
+        )
+        if "block_ids" in atoms.arrays:
+            text += " - block={}".format(atoms.arrays["block_ids"][idx])
+
+        gui.window.update_status_line(text)
 
 
-def visualise_template_blocks(template: AtomsTemplate, cmap: str = 'tab10'):
+
+def visualise_template_blocks(template: AtomsTemplate, cmap: str = 'tab10') -> ase.Atoms:
     """"""
     atoms = template.atoms.copy()
     colours = [colors.rgb2hex(c[:3]) for c in plt.cm.get_cmap(cmap).colors]
@@ -58,12 +64,12 @@ def visualise_template_blocks(template: AtomsTemplate, cmap: str = 'tab10'):
     atoms.arrays.update({'colours': ids, 'block_ids': block_ids})
 
     gui = GUI(images=[atoms])
-    gui.status = status_blocks.__get__(gui, GUI)  # overwrite function
+    gui.status = BlockStatus(gui)  # overwrite status line
     gui.colormode, gui.colormode_data = 'colours', (colours, 0, len(colours))
     modify_gui(gui, keep_status=True)
     gui.draw()
     tk.mainloop()
-    return
+    return atoms
 
 
 def visualise_dangling_bonds(dangling_bonds: list[DanglingBond]) -> None:

@@ -158,6 +158,7 @@ def extract_cluster(template: AtomsTemplate, recipe: ClusterRecipe, atoms: ase.A
     cluster.arrays['core'] = np.isin(recipe.ids, recipe.ids_core, assume_unique=True)
 
     # create termination
+    # TODO: this fails when clusters become large compared to the cell and things connect too much
     pos = template.pos[recipe.broken_bonds]
     termination = make_termination(atoms, pos_in=pos[:, 0], pos_out=pos[:, 1])
     termination.arrays |= {'ref_idx': - np.ones(len(termination))}
