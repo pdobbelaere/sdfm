@@ -1,17 +1,20 @@
-from typing import Iterable
+from typing import Iterable, Self
 from collections import deque
 from dataclasses import dataclass
+from collections.abc import Sequence, Callable
 
 import ase
 import numpy as np
 import networkx as nx
 
-from sdfm.template import AtomsTemplate, KEY_TEMPLATE, is_matching_template, BuildingBlock
-from sdfm.termination import make_termination
-
-
-def supertuple(data: Iterable[int]) -> tuple[int]:
-    return tuple(sorted(set(data)))
+from sdfm.template import (
+    AtomsTemplate,
+    KEY_TEMPLATE,
+    is_matching_template,
+    BuildingBlock,
+)
+from sdfm.termination import Termination, make_termination
+from sdfm.selection import AtomSelection, Mode, SelectionRule, ModificationRule
 
 
 class RecipeBook:
@@ -50,18 +53,18 @@ class RecipeBook:
         self.templates[label] = template
         self.recipes[label] = set()
 
-    def add_recipes(self, template: AtomsTemplate, *recipes: 'ClusterRecipe') -> None:
+    def add_recipes(self, template: AtomsTemplate, *recipes: "ClusterRecipe") -> None:
         """"""
-        assert template.name in self.templates, 'Template is not stored..'
+        assert template.name in self.templates, "Template is not stored.."
         self.recipes[template.name] |= set(recipes)
 
-    def get_recipes(self, template: AtomsTemplate) -> set['ClusterRecipe']:
-        assert template.name in self.templates, 'Template is not stored..'
+    def get_recipes(self, template: AtomsTemplate) -> set["ClusterRecipe"]:
+        assert template.name in self.templates, "Template is not stored.."
         return self.recipes[template.name]
 
-    def __add__(self, other: 'RecipeBook') -> 'RecipeBook':
+    def __add__(self, other: "RecipeBook") -> "RecipeBook":
         """Merge templates and recipes"""
-        assert isinstance(other, RecipeBook), 'Dummy'
+        assert isinstance(other, RecipeBook), "Dummy"
         book = RecipeBook()
         for name, template in self.templates.items():
             book.add_recipes(template, *self.recipes[name])
@@ -74,7 +77,7 @@ class RecipeBook:
 
     def __repr__(self) -> str:
         recipes = tuple([len(r) for r in self.recipes.values()])
-        return f'RecipeBook(template: {len(self.templates)}, recipes: {recipes})'
+        return f"RecipeBook(template: {len(self.templates)}, recipes: {recipes})"
 
     def __len__(self):
         return len(self.templates)
@@ -84,7 +87,9 @@ class RecipeBook:
         return set(self.templates)
 
 
-def assign_template(atoms: ase.Atoms, book: RecipeBook = None, block_size: int = 2) -> AtomsTemplate:
+def assign_template(
+    atoms: ase.Atoms, book: RecipeBook = None, block_size: int = 2
+) -> AtomsTemplate:
     """"""
     template = None
     if book is not None:
@@ -101,7 +106,7 @@ def assign_template(atoms: ase.Atoms, book: RecipeBook = None, block_size: int =
 @dataclass
 class ClusterRecipe:
     """Container with instructions to extract a cluster from an AtomsTemplate"""
-    # TODO: more instructions (keep cell / transform coordinates / how to terminate...)
+
     ids: tuple[int]
     ids_core: tuple[int]
     block_ids: tuple[int]
@@ -109,25 +114,32 @@ class ClusterRecipe:
     broken_bonds: np.ndarray[int]
 
     @classmethod
-    def from_blocks(cls, template: AtomsTemplate, block_ids: list[int], core_block_ids: list[int]) -> 'ClusterRecipe':
+    def from_blocks(
+        cls, template: AtomsTemplate, block_ids: list[int], core_block_ids: list[int]
+    ) -> Self:
         """Construct recipe from template and block indices"""
         b_ids, b_ids_core = set(block_ids), set(core_block_ids)
         assert all(_ in b_ids for _ in b_ids_core)
         ids = set().union(*[template.block_ids[idx] for idx in b_ids])
         ids_core = set().union(*[template.block_ids[idx] for idx in b_ids_core])
         broken_bonds = np.array(list(nx.edge_boundary(template.graph, ids)))
-        kwargs = dict(ids=ids, ids_core=ids_core, block_ids=b_ids, block_ids_core=b_ids_core)
-        return cls(**{k: supertuple(v) for k, v in kwargs.items()}, broken_bonds=broken_bonds)
+        kwargs = dict(
+            ids=ids, ids_core=ids_core, block_ids=b_ids, block_ids_core=b_ids_core
+        )
+        return cls(
+            **{k: tuple(sorted(set(v))) for k, v in kwargs.items()},
+            broken_bonds=broken_bonds,
+        )
 
-    # @classmethod
-    # def from_indices(cls, template: AtomsTemplate, ids: list[int], core_ids: list[int]):
-    #     # TODO: what is the use case for this method?
-    #     ids_to_block = {idx: block_idx for block_idx, ids in template.block_ids for idx in ids}
-    #     block_ids = sorted(set([ids_to_block[idx] for idx in ids]))
-    #     core_block_idx = set([ids_to_block[idx] for idx in core_ids])[0]
-    #     return cls.from_blocks(template, block_ids, core_block_idx)
+    @classmethod
+    def from_selection(cls, selection: AtomSelection) -> Self:
+        """"""
+        assert selection.mode == Mode.BLOCKS
+        block_ids = selection.active_ids.tolist()
+        return cls.from_blocks(selection.get_template(), block_ids, block_ids)
 
-    def __len__(self): return len(self.ids)
+    def __len__(self):
+        return len(self.ids)
 
     def __eq__(self, other) -> bool:
         return self.__hash__() == other.__hash__()
@@ -136,10 +148,12 @@ class ClusterRecipe:
         return hash((self.ids, self.block_ids, self.ids_core, self.block_ids_core))
 
 
-def extract_cluster(template: AtomsTemplate, recipe: ClusterRecipe, atoms: ase.Atoms):
+def extract_cluster(template: AtomsTemplate, recipe: ClusterRecipe, termination: Termination, atoms: ase.Atoms | None = None):
     """Extract a cluster from atoms using template and recipe"""
     # TODO: check that atoms corresponds with template?
     # TODO: log template name?
+    if atoms is None:
+        atoms = template.atoms
     if len(recipe) == len(atoms):  # not a cluster
         return atoms
 
@@ -150,18 +164,19 @@ def extract_cluster(template: AtomsTemplate, recipe: ClusterRecipe, atoms: ase.A
     # make a single fragment
     blocks = [template.blocks[id_b] for id_b in recipe.block_ids]
     blocks_core = [template.blocks[id_b] for id_b in recipe.block_ids_core]
-    unite_blocks(template, blocks, blocks_core[0])  # TODO: this will not work for disconnected clusters
+    unite_blocks(
+        template, blocks, blocks_core[0]
+    )  # TODO: this will not work for disconnected clusters
 
     # create cluster
     cluster = template.atoms[recipe.ids]
-    cluster.arrays['ref_idx'] = np.array(recipe.ids)
-    cluster.arrays['core'] = np.isin(recipe.ids, recipe.ids_core, assume_unique=True)
+    cluster.arrays["ref_idx"] = np.array(recipe.ids)
+    cluster.arrays["core"] = np.isin(recipe.ids, recipe.ids_core, assume_unique=True)
 
     # create termination
-    # TODO: this fails when clusters become large compared to the cell and things connect too much
-    pos = template.pos[recipe.broken_bonds]
-    termination = make_termination(atoms, pos_in=pos[:, 0], pos_out=pos[:, 1])
-    termination.arrays |= {'ref_idx': - np.ones(len(termination))}
+    termination = make_termination(template, termination, recipe.broken_bonds)
+    termination.arrays |= {"ref_idx": -np.ones(len(termination))}
+
     cluster += termination
     cluster.center(vacuum=0)  # move to origin
     cluster.cell, cluster.pbc = None, False
@@ -172,7 +187,9 @@ def extract_cluster(template: AtomsTemplate, recipe: ClusterRecipe, atoms: ase.A
     return cluster
 
 
-def unite_blocks(template: AtomsTemplate, blocks: list[BuildingBlock], initial: BuildingBlock) -> None:
+def unite_blocks(
+    template: AtomsTemplate, blocks: list[BuildingBlock], initial: BuildingBlock
+) -> None:
     """Shift connected blocks across periodic boundary to create a unified fragment"""
     subgraph, cell = template.graph_cg.subgraph(blocks), template.cell
 

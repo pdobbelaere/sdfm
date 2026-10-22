@@ -1,5 +1,7 @@
 import copy
-from typing import Iterable
+import enum
+from typing import Iterable, Self
+
 
 import ase.geometry
 import ase.symbols
@@ -10,18 +12,27 @@ from sdfm.template import AtomsTemplate
 from sdfm.utils import compute_distance
 
 
+class Mode(enum.StrEnum):
+    BLOCKS = 'blocks'
+    ATOMS = 'atoms'
+
+    def toggle(self) -> Self:
+        return Mode.BLOCKS if self == Mode.ATOMS else Mode.ATOMS
+
+
+
 class AtomSelection:
     """"""
     # TODO: empty selection sometimes borks
-    def __init__(self, template: AtomsTemplate, level: str = 'blocks'):
+    def __init__(self, template: AtomsTemplate, mode: Mode = Mode.BLOCKS):
         self._template = template
         self.blocks = np.zeros(len(template.blocks), dtype=bool)
         self.atoms = np.zeros(len(template.atoms), dtype=bool)
         self.map_block_to_atoms = {i: ids for i, ids in enumerate(template.block_ids)}
         self.map_atom_to_block = {idx: k for k, v in self.map_block_to_atoms.items() for idx in v}
-        self.level = level
+        self.mode = mode
 
-    def select(self, *rules: 'SelectionRule', add: bool = True):
+    def __call__(self, *rules: 'SelectionRule', add: bool = True):
         """Add to or remove from selection based on rules. When multiple rules are provided, use their intersection."""
         assert self.is_consistent, 'Selection is no longer consistent with template. Reinitialise..'
         assert all(isinstance(rule, SelectionRule) for rule in rules)
@@ -30,20 +41,20 @@ class AtomSelection:
         active_mask, active_ids = self.active_mask, self.active_ids
         candidates = set(np.flatnonzero(~active_mask) if add else active_ids)
         for rule in rules:
-            candidates = rule.select(candidates, self._template, self.level, active_ids)
+            candidates = rule.select(candidates, self._template, self.mode, active_ids)
         for idx in candidates:
             active_mask[idx] = add
 
     def invert(self) -> None:
         """Invert selection."""
-        if self.level == 'atoms':
+        if self.mode == Mode.ATOMS:
             self.atoms = ~self.atoms
         else:
             self.blocks = ~self.blocks
 
     def modify(self, rule: 'ModificationRule'):
         """Modify the current selection based on rule."""
-        ids = rule.modify(self._template, self.level, self.active_ids)
+        ids = rule.modify(self._template, self.mode, self.active_ids)
         self.active_mask[:] = False
         self.active_mask[ids] = True
 
@@ -58,7 +69,7 @@ class AtomSelection:
 
     def get_atoms_mask(self) -> np.ndarray:
         """"""
-        if self.level == 'atoms':
+        if self.mode == Mode.ATOMS:
             return self.atoms.copy()
         # atoms follow blocks
         arr = np.zeros_like(self.atoms, dtype=bool)
@@ -68,7 +79,7 @@ class AtomSelection:
 
     @property
     def active_mask(self) -> np.ndarray:
-        return self.atoms if self.level == 'atoms' else self.blocks
+        return self.atoms if self.mode == Mode.ATOMS else self.blocks
 
     @property
     def active_ids(self) -> np.ndarray:
@@ -90,22 +101,25 @@ class AtomSelection:
     def is_consistent(self) -> bool:
         return self.n_atoms == len(self._template) and self.n_blocks == len(self._template.blocks)
 
-    def toggle_level(self):
+    def toggle_mode(self):
         """"""
-        if self.level == 'atoms':
+        if self.mode == Mode.ATOMS:
             # select blocks if any atom was in selection
             for id_b in set(self.map_atom_to_block[i] for i in self.active_ids):
                 self.blocks[id_b] = True
             self.atoms[:] = False
-        elif self.level == 'blocks':
+        else:
             self.atoms[:] = self.get_atoms_mask()
             self.blocks[:] = False
 
-        self.level = 'atoms' if self.level == 'blocks' else 'blocks'
+        self.mode.toggle()
+
+    def get_template(self) -> AtomsTemplate:
+        return self._template
 
     def __repr__(self):
-        n_a, n_b, lvl = self.n_atoms, self.n_blocks, self.level
-        return f'Selection(level={lvl}, n_atoms={n_a}, n_blocks={n_b}, selected={self.n_selected})'
+        n_a, n_b, mode = self.n_atoms, self.n_blocks, self.mode
+        return f'Selection(mode={mode}, n_atoms={n_a}, n_blocks={n_b}, selected={self.n_selected})'
 
     def __str__(self):
         return self.__repr__()
@@ -118,9 +132,9 @@ class SelectionRule:
         # TODO: move this down to subclasses where it makes sense
         self.invert = invert
 
-    def select(self, candidates: set[int], template: AtomsTemplate, level: str, active_ids: Iterable[int]) -> set[int]:
+    def select(self, candidates: set[int], template: AtomsTemplate, mode: Mode, active_ids: Iterable[int]) -> set[int]:
         """Return a set with block or atom indices that fulfill this rule"""
-        if level == 'blocks':
+        if mode == Mode.BLOCKS:
             ids = self.select_blocks(candidates, template, active_ids)
         else:
             ids = self.select_atoms(candidates, template, active_ids)
@@ -291,8 +305,8 @@ class ModificationRule:
     """Baseclass for rules to modify AtomsSelection"""
 
     # TODO: Mixin?
-    def modify(self, template: AtomsTemplate, level: str, active_ids: Iterable[int]) -> list[int]:
-        if level == 'blocks':
+    def modify(self, template: AtomsTemplate, mode: Mode, active_ids: Iterable[int]) -> list[int]:
+        if mode == Mode.BLOCKS:
             ids = self.modify_blocks(template, active_ids)
         else:
             ids = self.modify_atoms(template, active_ids)
