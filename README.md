@@ -9,6 +9,9 @@ See the notebook for a limited tutorial.
 
 ## TODO
 
+- inserting a new block with a single connection will not align
+- make buildingblock mixin?
+
 **general**
 - type hints are wack
 - combine separate selection objects?
@@ -18,7 +21,6 @@ See the notebook for a limited tutorial.
 
 **template**
 - what for nonperiodic structures?
-- find a consistent way to order blocks - currently it is random after size (supposedly only after merging)
 - block.mic() call fails if not periodic
 - merge_blocks does weird things for UiO-68
 
@@ -27,11 +29,9 @@ See the notebook for a limited tutorial.
 - some easy way to define templates
 
 **modify**
-- fix dangling bond problem
-- modification reorders blocks, so that repeated identical function calls (swapping blocks) will have a different effect every time..
+
 
 **termination**
-- redo this fully
 
 **tools**
 - duplicated code

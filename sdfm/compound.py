@@ -14,8 +14,8 @@ def rotate_blocks(
     rotations = np.zeros(len(template.blocks))
     selection = AtomSelection(template)
     for _ in range(cycles):
-        selection.select(*rules)
-        rotations[selection.active_mask] += degrees
+        selection(*rules)
+        rotations[list(selection.active)] += degrees
         selection.reset()
 
     rotations %= 360  # modulo full rotation
@@ -23,5 +23,5 @@ def rotate_blocks(
     for idx in range(len(angles)):
         if not (angle := angles[idx]):
             continue
-        template.rotate_blocks(np.flatnonzero(ids == idx), angle)
+        template.rotate_blocks(*np.flatnonzero(ids == idx), angle)
     return

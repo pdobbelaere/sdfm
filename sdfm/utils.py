@@ -1,12 +1,15 @@
 import sys
-from typing import Callable, Iterable
+from typing import Callable
+from collections.abc import Sequence
 
 import numpy as np
 import ase.geometry
 
+BOND_CUTOFF = 4  # TODO: arbitrary
+
 
 def sort_objects(
-    objs: list, filter_func: Callable = None, filter_keys: Iterable = None
+    objs: Sequence, filter_func: Callable = None, filter_keys: Sequence = None
 ):
     """Sort objects into a grouped dict according to the provided filter function."""
     assert not (filter_func is None and filter_keys is None)
@@ -38,7 +41,7 @@ class SimplePCA:
         return data @ self.components + self.mean
 
 
-def match_point_clouds(pts1: np.ndarray, pts2: np.ndarray) -> (callable, dict):
+def match_point_clouds(pts1: np.ndarray, pts2: np.ndarray) -> tuple[Callable, dict]:
     """"""
     # TODO: this is not good enough
     transform = match_point_clouds_simple(pts1, pts2)
@@ -63,10 +66,10 @@ def match_point_clouds(pts1: np.ndarray, pts2: np.ndarray) -> (callable, dict):
     if (vecs**2).max() < 0.01:
         return transform, {"pts": pts2_new, "vecs": vecs}
 
-    print(f"Could not match point clouds..", file=sys.stderr)
+    raise RuntimeError("Could not match point clouds..")
 
 
-def match_point_clouds_simple(pts1: np.ndarray, pts2: np.ndarray) -> callable:
+def match_point_clouds_simple(pts1: np.ndarray, pts2: np.ndarray) -> Callable:
     """
     Find a transformation from pts2 to pts1. Adapted from Arun et al., 1987.
     https://stackoverflow.com/questions/66923224/rigid-registration-of-two-point-clouds-with-known-correspondence
@@ -79,7 +82,7 @@ def match_point_clouds_simple(pts1: np.ndarray, pts2: np.ndarray) -> callable:
     return lambda x: x @ rot.T + (com1 - rot @ com2)
 
 
-def fit_plane(pts: np.ndarray) -> (np.ndarray, np.ndarray):
+def fit_plane(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """
     Fit a plane to a point cloud and return its centroid and normal vector.
     STOLEN FROM https://stackoverflow.com/questions/12299540/plane-fitting-to-4-or-more-xyz-points
